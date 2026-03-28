@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Prince of Persia: Sands of Time</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700&display=swap');
+        
+        body {
+            margin: 0;
+            padding: 0;
+            background: #0a0a0f;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: 'Cinzel', serif;
+            overflow: hidden;
+        }
+        
+        #gameContainer {
+            position: relative;
+            box-shadow: 0 0 50px rgba(212, 175, 55, 0.3);
+            border: 2px solid #d4af37;
+        }
+        
+        canvas {
+            display: block;
+            background: linear-gradient(to bottom, #1a1a2e 0%, #0f0f1e 100%);
+        }
+        
+        #ui {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #d4af37;
+            font-size: 18px;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+            pointer-events: none;
+        }
+        
+        #controls {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #d4af37;
+            text-align: center;
+            font-size: 14px;
+            opacity: 0.8;
+        }
+        
+        .sand-meter {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            width: 200px;
+            height: 20px;
+            background: rgba(0,0,0,0.6);
+            border: 2px solid #d4af37;
+            border-radius: 10px;
+            overflow: hidden;
+        }
+        
+        .sand-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #d4af37, #f4e5c2);
+            transition: width 0.3s;
+            box-shadow: 0 0 10px #d4af37;
+        }
+        
+        #gameOver {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #d4af37;
+            font-size: 48px;
+            text-align: center;
+            display: none;
+            text-shadow: 0 0 20px rgba(212, 175, 55, 0.8);
+        }
+        
+        .key {
+            display: inline-block;
+            padding: 4px 8px;
+            border: 1px solid #d4af37;
+            border-radius: 4px;
+            margin: 0 2px;
+            background: rgba(212, 175, 55, 0.2);
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <canvas id="gameCanvas" width="1000" height="600"></canvas>
+        <div id="ui">
+            <div>HEALTH: <span id="health">3</span></div>
+            <div>SCORE: <span id="score">0</span></div>
+        </div>
+        <div class="sand-meter">
+            <div class="sand-fill" id="sandMeter" style="width: 100%"></div>
+        </div>
+        <div id="controls">
+            <span class="key">←</span> <span class="key">→</span> Move | 
+            <span class="key">↑</span> Jump/Climb | 
+            <span class="key">SPACE</span> Attack | 
+            <span class="key">Z</span> Rewind Time
+        </div>
+        <div id="gameOver">
+            GAME OVER<br>
+            <span style="font-size: 24px">Press R to Restart</span>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // Game state
+        const game = {
+            width: 1000,
+            height: 600,
+            gravity: 0.6,
+            timeRewind: [],
+            maxRewind: 300, // 5 seconds at 60fps
+            sand: 100,
+            score: 0,
+            gameOver: false
+        };
+        
+        // Input handling
+        const keys = {};
+        document.addEventListener('keydown', (e) => {
+            keys[e.key] = true;
+            if (e.key.toLowerCase() === 'r' && game.gameOver) restart();
+        });
+        document.addEventListener('keyup', (e) => keys[e.key] = false);
+        
+        // Prince (Player)
+        const prince = {
+            x: 100,
+            y: 400,
+            width: 30,
+            height: 50,
+            vx: 0,
+            vy: 0,
+            speed: 5,
+            jumpPower: -12,
+            onGround: false,
+            health: 3,
+            facing: 1, // 1 right, -1 left
+            attacking: false,
+            attackTimer: 0,
+            climbing: false,
+            animFrame: 0,
+            color: '#c9a227'
+        };
+        
+        // Level design
+        const platforms = [];
+        const enemies = [];
+        const traps = [];
+        const particles = [];
+        
+        function createLevel() {
+            // Ground platforms
+            platforms.push({x: 0, y: 550, w: 300, h: 50});
+            platforms.push({x: 350, y: 500, w: 200, h: 30});
+            platforms.push({x: 600, y: 450, w: 150, h: 30});
+            platforms.push({x: 800, y: 400, w: 200, h: 30});
+            platforms.push({x: 100, y: 350, w: 200, h: 30});
+            platforms.push({x: 400, y: 300, w: 150, h: 30});
+            platforms.push({x: 650, y: 250, w: 200, h: 30});
+            
+            // Walls for climbing
+            platforms.push({x: 750, y: 150, w: 30, h: 100});
+            platforms.push({x: 50, y: 200, w: 30, h: 150});
+            
+            // Enemies
+            enemies.push({x: 400, y: 470, w: 30, h: 30, vx: 2, patrolStart: 350, patrolEnd: 550, health: 2});
+            enemies.push({x: 650, y: 420, w: 30, h: 30, vx: -1.5, patrolStart: 600, patrolEnd: 750, health: 2});
+            enemies.push({x: 450, y: 270, w: 30, h: 30, vx: 1, patrolStart: 400, patrolEnd: 550, health: 2});
+            
+            // Traps (spikes)
+            traps.push({x: 250, y: 530, w: 40, h: 20, type: 'spikes'});
+            traps.push({x: 700, y: 430, w: 40, h: 20, type: 'spikes'});
+        }
+        
+        function createParticle(x, y, color, type = 'dust') {
+            particles.push({
+                x, y,
+                vx: (Math.random() - 0.5) * 4,
+                vy: (Math.random() - 0.5) * 4,
+                life: 1,
+                color,
+                type
+            });
+        }
+        
+        function updatePrince() {
+            if (game.gameOver) return;
+            
+            // Time rewind logic
+            if (keys['z'] || keys['Z']) {
+                if (game.timeRewind.length > 0 && game.sand > 0) {
+                    const state = game.timeRewind.pop();
+                    prince.x = state.x;
+                    prince.y = state.y;
+                    prince.vx = state.vx;
+                    prince.vy = state.vy;
+                    prince.health = state.health;
+                    game.sand -= 0.5;
+                    
+                    // Create time particles
+                    for (let i = 0; i < 3; i++) {
+                        createParticle(prince.x + prince.width/2, prince.y + prince.height/2, '#d4af37', 'time');
+                    }
+                    return;
+                }
+            } else {
+                // Save state for rewind
+                if (game.timeRewind.length >= game.maxRewind) {
+                    game.timeRewind.shift();
+                }
+                game.timeRewind.push({
+                    x: prince.x,
+                    y: prince.y,
+                    vx: prince.vx,
+                    vy: prince.vy,
+                    health: prince.health
+                });
+                
+                // Regenerate sand slowly
+                if (game.sand < 100) game.sand += 0.1;
+            }
+            
+            // Movement
+            if (keys['ArrowLeft']) {
+                prince.vx = -prince.speed;
+                prince.facing = -1;
+                prince.animFrame += 0.2;
+            } else if (keys['ArrowRight']) {
+                prince.vx = prince.speed;
+                prince.facing = 1;
+                prince.animFrame += 0.2;
+            } else {
+                prince.vx *= 0.8;
+                prince.animFrame = 0;
+            }
+            
+            // Jump
+            if (keys['ArrowUp'] && prince.onGround) {
+                prince.vy = prince.jumpPower;
+                prince.onGround = false;
+                // Create dust particles
+                for (let i = 0; i < 5; i++) {
+                    createParticle(prince.x + prince.width/2, prince.y + prince.height, '#d4af37');
+                }
+            }
+            
+            // Attack
+            if (keys[' '] && !prince.attacking) {
+                prince.attacking = true;
+                prince.attackTimer = 20;
+                // Create slash effect
+                for (let i = 0; i < 8; i++) {
+                    createParticle(
+                        prince.x + prince.width/2 + prince.facing * 30, 
+                        prince.y + prince.height/2, 
+                        '#ffffff', 
+                        'slash'
+                    );
+                }
+            }
+            
+            if (prince.attacking) {
+                prince.attackTimer--;
+                if (prince.attackTimer <= 0) prince.attacking = false;
+            }
+            
+            // Physics
+            prince.vy += game.gravity;
+            prince.x += prince.vx;
+            prince.y += prince.vy;
+            
+            // Platform collision
+            prince.onGround = false;
+            prince.climbing = false;
+            
+            for (let plat of platforms) {
+                if (prince.x < plat.x + plat.w &&
+                    prince.x + prince.width > plat.x &&
+                    prince.y < plat.y + plat.h &&
+                    prince.y + prince.height > plat.y) {
+                    
+                    // Landing on top
+                    if (prince.vy > 0 && prince.y < plat.y) {
+                        prince.y = plat.y - prince.height;
+                        prince.vy = 0;
+                        prince.onGround = true;
+                    }
+                    // Hitting head
+                    else if (prince.vy < 0 && prince.y > plat.y) {
+                        prince.y = plat.y + plat.h;
+                        prince.vy = 0;
+                    }
+                    // Wall collision
+                    else if (prince.vx > 0) {
+                        prince.x = plat.x - prince.width;
+                        prince.vx = 0;
+                    }
+                    else if (prince.vx < 0) {
+                        prince.x = plat.x + plat.w;
+                        prince.vx = 0;
+                    }
+                }
+            }
+            
+            // Boundaries
+            if (prince.x < 0) prince.x = 0;
+            if (prince.x > game.width - prince.width) prince.x = game.width - prince.width;
+            if (prince.y > game.height) {
+                prince.health = 0; // Fall death
+            }
+            
+            // Enemy collision
+            for (let enemy of enemies) {
+                if (prince.x < enemy.x + enemy.w &&
+                    prince.x + prince.width > enemy.x &&
+                    prince.y < enemy.y + enemy.h &&
+                    prince.y + prince.height > enemy.y) {
+                    
+                    if (prince.attacking) {
+                        enemy.health--;
+                        enemy.x += prince.facing * 30;
+                        createParticle(enemy.x + enemy.w/2, enemy.y + enemy.h/2, '#8b0000', 'blood');
+                        if (enemy.health <= 0) {
+                            game.score += 100;
+                            createParticle(enemy.x + enemy.w/2, enemy.y + enemy.h/2, '#d4af37', 'gold');
+                        }
+                    } else {
+                        prince.health--;
+                        prince.x -= prince.facing * 50;
+                        createParticle(prince.x + prince.width/2, prince.y + prince.height/2, '#ff0000', 'blood');
+                        if (prince.health <= 0) game.gameOver = true;
+                    }
+                }
+            }
+            
+            // Trap collision
+            for (let trap of traps) {
+                if (prince.x < trap.x + trap.w &&
+                    prince.x + prince.width > trap.x &&
+                    prince.y < trap.y + trap.h &&
+                    prince.y + prince.height > trap.y) {
+                    prince.health--;
+                    prince.y -= 50;
+                    prince.vy = -5;
+                    createParticle(prince.x, prince.y, '#8b0000', 'blood');
+                    if (prince.health <= 0) game.gameOver = true;
+                }
+            }
+            
+            // Update UI
+            document.getElementById('health').textContent = Math.max(0, prince.health);
+            document.getElementById('score').textContent = game.score;
+            document.getElementById('sandMeter').style.width = game.sand + '%';
+            document.getElementById('gameOver').style.display = game.gameOver ? 'block' : 'none';
+        }
+        
+        function updateEnemies() {
+            for (let enemy of enemies) {
+                if (enemy.health <= 0) continue;
+                
+                enemy.x += enemy.vx;
+                
+                // Patrol logic
+                if (enemy.x <= enemy.patrolStart || enemy.x >= enemy.patrolEnd) {
+                    enemy.vx *= -1;
+                }
+                
+                // Gravity
+                enemy.y += game.gravity;
+                for (let plat of platforms) {
+                    if (enemy.x < plat.x + plat.w &&
+                        enemy.x + enemy.w > plat.x &&
+                        enemy.y < plat.y + plat.h &&
+                        enemy.y + enemy.h > plat.y) {
+                        enemy.y = plat.y - enemy.h;
+                    }
+                }
+            }
+            
+            // Remove dead enemies
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                if (enemies[i].health <= 0) {
+                    enemies.splice(i, 1);
+                }
+            }
+        }
+        
+        function updateParticles() {
+            for (let i = particles.length - 1; i >= 0; i--) {
+                let p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.life -= 0.02;
+                
+                if (p.type === 'dust' || p.type === 'time') {
+                    p.vy += 0.1;
+                }
+                
+                if (p.life <= 0) particles.splice(i, 1);
+            }
+        }
+        
+        function drawPrince() {
+            ctx.save();
+            ctx.translate(prince.x + prince.width/2, prince.y + prince.height/2);
+            ctx.scale(prince.facing, 1);
+            
+            // Glow effect when time rewinding
+            if (keys['z'] || keys['Z']) {
+                ctx.shadowBlur = 20;
+                ctx.shadowColor = '#d4af37';
+            }
+            
+            // Body
+            ctx.fillStyle = prince.color;
+            ctx.fillRect(-15, -25, 30, 50);
+            
+            // Head
+            ctx.fillStyle = '#f4e5c2';
+            ctx.fillRect(-10, -35, 20, 15);
+            
+            // Turban
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(-12, -40, 24, 10);
+            
+            // Sword
+            if (prince.attacking) {
+                ctx.fillStyle = '#c0c0c0';
+                ctx.fillRect(10, -10, 30, 4);
+                ctx.fillStyle = '#8b4513';
+                ctx.fillRect(8, -12, 4, 8);
+            } else {
+                ctx.fillStyle = '#c0c0c0';
+                ctx.fillRect(5, 5, 20, 3);
+            }
+            
+            // Running animation
+            if (Math.abs(prince.vx) > 0.1 && prince.onGround) {
+                ctx.fillStyle = '#8b4513';
+                let legOffset = Math.sin(prince.animFrame) * 10;
+                ctx.fillRect(-10 + legOffset, 25, 8, 15);
+                ctx.fillRect(2 - legOffset, 25, 8, 15);
+            }
+            
+            ctx.restore();
+        }
+        
+        function drawLevel() {
+            // Background - Persian palace style
+            let gradient = ctx.createLinearGradient(0, 0, 0, game.height);
+            gradient.addColorStop(0, '#0f0f1e');
+            gradient.addColorStop(1, '#1a1a3e');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, game.width, game.height);
+            
+            // Decorative columns
+            ctx.fillStyle = '#2a2a4a';
+            for (let i = 0; i < game.width; i += 200) {
+                ctx.fillRect(i, 100, 30, game.height - 100);
+                ctx.fillStyle = '#d4af37';
+                ctx.fillRect(i - 5, 90, 40, 10);
+                ctx.fillStyle = '#2a2a4a';
+            }
+            
+            // Platforms - Stone blocks
+            for (let plat of platforms) {
+                // Main block
+                ctx.fillStyle = '#4a4a6a';
+                ctx.fillRect(plat.x, plat.y, plat.w, plat.h);
+                
+                // Top highlight
+                ctx.fillStyle = '#6a6a8a';
+                ctx.fillRect(plat.x, plat.y, plat.w, 5);
+                
+                // Decorative border
+                ctx.strokeStyle = '#d4af37';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(plat.x, plat.y, plat.w, plat.h);
+                
+                // Pattern
+                ctx.fillStyle = '#3a3a5a';
+                for (let i = plat.x + 10; i < plat.x + plat.w; i += 20) {
+                    ctx.fillRect(i, plat.y + 10, 10, plat.h - 20);
+                }
+            }
+            
+            // Traps
+            for (let trap of traps) {
+                ctx.fillStyle = '#8b0000';
+                ctx.beginPath();
+                for (let i = 0; i < trap.w; i += 10) {
+                    ctx.moveTo(trap.x + i, trap.y + trap.h);
+                    ctx.lineTo(trap.x + i + 5, trap.y);
+                    ctx.lineTo(trap.x + i + 10, trap.y + trap.h);
+                }
+                ctx.fill();
+            }
+            
+            // Enemies
+            for (let enemy of enemies) {
+                if (enemy.health <= 0) continue;
+                
+                ctx.save();
+                ctx.translate(enemy.x + enemy.w/2, enemy.y + enemy.h/2);
+                
+                // Enemy body (dark assassin)
+                ctx.fillStyle = '#2d1810';
+                ctx.fillRect(-15, -15, 30, 30);
+                
+                // Red eyes
+                ctx.fillStyle = '#ff0000';
+                ctx.fillRect(-8, -8, 4, 4);
+                ctx.fillRect(4, -8, 4, 4);
+                
+                // Scimitar
+                ctx.strokeStyle = '#c0c0c0';
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.arc(10, 0, 15, 0, Math.PI/2);
+                ctx.stroke();
+                
+                ctx.restore();
+            }
+            
+            // Particles
+            for (let p of particles) {
+                ctx.globalAlpha = p.life;
+                ctx.fillStyle = p.color;
+                
+                if (p.type === 'slash') {
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
+                    ctx.fill();
+                } else if (p.type === 'time') {
+                    ctx.font = '12px serif';
+                    ctx.fillText('⟲', p.x, p.y);
+                } else {
+                    ctx.fillRect(p.x, p.y, 4, 4);
+                }
+                ctx.globalAlpha = 1;
+            }
+            
+            // Time rewind visual effect
+            if (keys['z'] || keys['Z']) {
+                ctx.strokeStyle = 'rgba(212, 175, 55, 0.3)';
+                ctx.lineWidth = 2;
+                for (let i = 0; i < 5; i++) {
+                    ctx.beginPath();
+                    ctx.arc(prince.x + prince.width/2, prince.y + prince.height/2, 50 + i * 20, 0, Math.PI * 2);
+ 
